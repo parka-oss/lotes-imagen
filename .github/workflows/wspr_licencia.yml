@@ -1,0 +1,46 @@
+# Baja WSPR publico de wspr.live (4 semanas x 5 bandas), calcula antenas (NEC) y los histogramas de pares-hora.
+# Se dispara al subir wspr/modo.txt a la rama wspr-licencia. Sale: artefacto con hist.npz y antenas.json.
+name: wspr_licencia
+on:
+  push:
+    branches: [wspr-licencia]
+    paths: ['wspr/modo.txt']
+jobs:
+  wspr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nec2c
+          pip install numpy
+          which nec2c
+      - name: Preparar
+        run: |
+          mkdir -p /tmp/bolsillo
+          cp wspr/q_*.sql /tmp/bolsillo/
+          sed -i 's#^NEC = .*#NEC = "/usr/bin/nec2c"#' wspr/antenas.py
+          sed -i 's#"nice", "-n", "19", NEC#NEC#' wspr/antenas.py
+      - name: Antenas (NEC)
+        run: python wspr/antenas.py /tmp/bolsillo/antenas.json
+      - name: Bajar wspr.live (reintenta hasta 4 veces)
+        run: |
+          for i in 1 2 3 4; do
+            bash wspr/bajar.sh 2>&1 | tee -a /tmp/bolsillo/bajar.log | tail -5
+            n=$(ls /tmp/bolsillo/datos/*.tsv 2>/dev/null | wc -l); echo "archivos: $n / 60"
+            [ "$n" -ge 60 ] && break
+            sleep 60
+          done
+          grep -c "rows=" /tmp/bolsillo/bajar.log || true
+          du -sh /tmp/bolsillo/datos
+      - name: Histogramas
+        run: python wspr/analizar.py 2>&1 | tee /tmp/bolsillo/analizar.log | tail -70
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wspr_licencia
+          path: |
+            /tmp/bolsillo/hist.npz
+            /tmp/bolsillo/antenas.json
+            /tmp/bolsillo/*.log
